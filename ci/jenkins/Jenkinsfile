@@ -187,7 +187,8 @@ pipeline {
         echo "build-windows-msys2: MSYS2 clang64 under Wine. Needs a Wine/msys2 image."
         echo "build-windows-msvc:  needs a Windows host and vcpkg."
         echo "Neither runs on this linux/amd64 agent."
-      ''' || true
+        exit 0
+      '''
     }
   }
 }
