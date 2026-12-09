@@ -41,9 +41,12 @@ find_path(Stb_INCLUDE_DIR
 )
 
 include(FindPackageHandleStandardArgs)
-find_package_handle_standard_args(Stb
-    REQUIRED_VARS Stb_INCLUDE_DIR
-    FAIL_MESSAGE "stb_image.h not found; install libstb-dev (Debian) or stb (Arch)"
-)
+# No FAIL_MESSAGE: FIND_PACKAGE_HANDLE_STANDARD_ARGS flattens its arguments into a
+# list, so a semicolon inside a quoted message is read as an argument separator
+# and the tail of the string is re-parsed as a keyword --
+#   Unknown keywords given to FIND_PACKAGE_HANDLE_STANDARD_ARGS(): " install ..."
+# The default message already names Stb_INCLUDE_DIR and this module's own
+# DOC string says what to install.
+find_package_handle_standard_args(Stb REQUIRED_VARS Stb_INCLUDE_DIR)
 
 mark_as_advanced(Stb_INCLUDE_DIR)
