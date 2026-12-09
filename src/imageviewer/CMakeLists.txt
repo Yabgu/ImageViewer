@@ -23,6 +23,14 @@
 # display stack can still build and test every plugin, which is what makes
 # the plugin ABI testable in CI.
 
+# The project's own Find modules live in <source>/cmake. That path is appended
+# far below (near the Glad lookup), which is too late for the optional plugin
+# lookups here: `find_package(Stb QUIET)` ran before the path existed, so the
+# module that ships in cmake/FindStb.cmake was never consulted and the loader
+# was always reported as "skipped (stb not found)". Registering it first makes
+# every find_package below see the project's modules.
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+
 find_package(PNG REQUIRED)
 
 # ── Per-plugin optional dependencies (QUIET — skip plugin if not found) ────────
