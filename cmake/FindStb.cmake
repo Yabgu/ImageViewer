@@ -31,13 +31,23 @@
 # `pkg_check_modules` is not used: no stb package publishes a .pc file on any
 # distribution this project builds on.
 
+# The plugin does `#include <stb_image.h>` — no `stb/` prefix — so the directory
+# returned must be the one that holds the header ITSELF, not its parent.
+# Debian's libstb-dev installs it at /usr/include/stb/stb_image.h, so a plain
+# `find_path(NAMES stb/stb_image.h)` would return /usr/include and the include
+# would then fail with "stb_image.h: No such file or directory" — which is
+# exactly what the first build of this module produced.
+#
+# PATH_SUFFIXES handles the distribution layout; NAMES handles a hand-vendored
+# or vcpkg tree where the header sits at the top of the include dir.
 find_path(Stb_INCLUDE_DIR
-    NAMES stb/stb_image.h stb_image.h
+    NAMES stb_image.h
+    PATH_SUFFIXES stb
     PATHS
         /usr/include
         /usr/local/include
         ${CMAKE_INSTALL_PREFIX}/include
-    DOC "Directory containing stb_image.h (or stb/stb_image.h)"
+    DOC "Directory containing stb_image.h"
 )
 
 include(FindPackageHandleStandardArgs)
