@@ -12,6 +12,13 @@ module;
 #include <thumbcache.h>
 
 #include <algorithm>
+// <cstdint> is not optional here. `uint64_t` was resolving through MSVC's and
+// glibc's transitive includes on those targets, but the MSYS2 clang build is the
+// first configuration where nothing pulled it in, and it failed with
+//   ThumbnailProviderIWI.ixx:100:5: error: 'uint64_t' does not name a type
+// This header is a COM wrapper compiled only for Windows, so the bug was
+// invisible until a Windows build actually ran.
+#include <cstdint>
 #include <cstring>
 #include <new>
 #include <string>
