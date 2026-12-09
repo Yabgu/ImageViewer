@@ -181,6 +181,42 @@ pipeline {
   }
 
   post {
+    success {
+      // Artifacts to the SeaweedFS bucket.
+      //
+      // The endpoint is NOT in this file. This repository is public, and an
+      // internal address in a public Jenkinsfile is a topology leak anyone can
+      // read without touching CI. The base URL comes from the controller's
+      // global environment (`ARTIFACT_BUCKET_BASE`); if it is unset the build
+      // fails with a named reason rather than uploading nowhere.
+      //
+      // `set +x` around each transfer: Jenkins runs `sh` with `set -x`, so a
+      // traced curl would print the full internal URL into the build log and
+      // undo the point of keeping it out of the file.
+      //
+      // Paths are enumerated rather than hard-coded: the native build and the
+      // headless plugin build put their outputs in different places and change
+      // between CMake refactors. The flattened object key keeps two files with
+      // the same basename apart.
+      sh '''
+        set -eu
+        if [ -z "${ARTIFACT_BUCKET_BASE:-}" ]; then
+          echo "ARTIFACT_BUCKET_BASE is not set on the controller; refusing to upload" >&2
+          exit 1
+        fi
+        base="${ARTIFACT_BUCKET_BASE}/imageviewer/${BUILD_NUMBER}-$(uname -m)"
+        n=0
+        for f in $(find build-linux-native build-headless -maxdepth 4 -type f \
+                     \( -name '*.so' -o -name '*.a' -o -name '*.iwi' \) 2>/dev/null | sort | head -60); do
+          set +x
+          code=$(curl -sS -f -T "$f" -o /dev/null -w '%{http_code}' "$base/$(printf %s "$f" | tr / _)")
+          set -x
+          echo "bucket: $(basename "$f") -> HTTP $code, $(wc -c < "$f") bytes"
+          n=$((n+1))
+        done
+        echo "uploaded $n artifact(s) for $(uname -m)"
+      '''
+    }
     always {
       sh '''
         echo "--- what this run did not cover ---"
