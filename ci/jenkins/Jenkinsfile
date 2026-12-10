@@ -1,0 +1,188 @@
+// The ImageViewer pipeline.
+//
+// # What this mirrors
+//
+// The three Linux jobs of `.github/workflows/build.yml`, in the same order with
+// the same commands: the C11 header gate, the native build, and the headless
+// plugins build with its ABI suite. Commands are copied, not paraphrased —
+// a migration that invents steps changes what CI proves.
+//
+// # Why the C11 gate is first
+//
+// In upstream's words: the exported .iwi / plugin headers are a C contract that
+// Tension binds through FFI, and "the project builds" never meant "the headers
+// are C" — five `enum X : uint8_t` declarations (C23, not C11) sat in
+// ImagePluginDef.h with every other job green. The gate compiles the headers as
+// C11 with -pedantic-errors before anything else runs, and it is cheap.
+//
+// # What is NOT mirrored, and why
+//
+//   - **`build-windows-msys2` and `build-windows-msvc`.** Those need a Windows
+//     toolchain. The MSYS2 one is interesting because it runs MSYS2 clang64 under
+//     Wine on Linux, which means it *could* run in this container later — that is
+//     tracked work, not a silent omission. The MSVC one needs a Windows host.
+//   - There is no macOS job upstream.
+//
+// # Submodules
+//
+// `submodules: recursive` upstream. ImageViewer vendors dependencies that way,
+// and the recursive depth is the point — a missing grandchild submodule fails
+// the configure step with a message that does not name it.
+
+pipeline {
+  agent { label 'linux' }
+
+  options {
+    timestamps()
+    timeout(time: 60, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '5'))
+    disableConcurrentBuilds()
+  }
+
+  environment {
+    // CMake writes its plugin decisions to a log the pipeline greps. Same file
+    // name as upstream so the messages in this log are recognisable to anyone
+    // who has read the GitHub run.
+    IV_CONFIGURE_LOG = 'configure.log'
+  }
+
+  stages {
+    stage('Submodules') {
+      steps {
+        sh '''
+          set -eu
+          git submodule update --init --recursive
+        '''
+      }
+    }
+
+    stage('C11 header gate') {
+      steps {
+        // A C compiler is the only input. The script compiles the headers
+        // directly rather than configuring the project, so this job cannot pass
+        // because the project happened to be configured.
+        sh '''
+          set -eu
+          clang --version | head -1
+          bash ci/check-iwi-c-header.sh
+        '''
+      }
+    }
+
+    stage('Configure (native)') {
+      steps {
+        sh '''
+          set -eu
+          mkdir -p build-linux-native
+          cd build-linux-native
+          cmake .. -G Ninja \
+            -DIMAGEVIEWER_BUILD_VIEWER=OFF \
+            -DIMAGEVIEWER_BUILD_PLUGINS=ON | tee $IV_CONFIGURE_LOG
+        '''
+      }
+    }
+
+    stage('Report configured plugins (native)') {
+      steps {
+        // A skipped plugin is a silent coverage hole: the ABI suite still passes,
+        // just with fewer cases. Print which were configured so a missing loader
+        // is visible in the log rather than inferred from a test count.
+        sh 'grep -E "^-- Plugin:" build-linux-native/$IV_CONFIGURE_LOG || true'
+      }
+    }
+
+    stage('Build (native)') {
+      steps {
+        sh 'cmake --build build-linux-native -j$(nproc)'
+      }
+    }
+
+    stage('Test (native)') {
+      steps {
+        sh 'ctest --test-dir build-linux-native --output-on-failure'
+      }
+    }
+
+    stage('Configure (headless plugins)') {
+      steps {
+        sh '''
+          set -eu
+          cmake -S . -B build-headless -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DIMAGEVIEWER_BUILD_VIEWER=OFF \
+            -DIMAGEVIEWER_BUILD_PLUGINS=ON | tee $IV_CONFIGURE_LOG
+        '''
+      }
+    }
+
+    stage('Assert every loader configured') {
+      steps {
+        // Upstream asserts the set by name, because this job installs those
+        // dependencies — so a skip means the find call or the dependency is
+        // wrong, not that the library is absent.
+        sh '''
+          set -eu
+          grep -E "^-- Plugin:" $IV_CONFIGURE_LOG || true
+          missing=0
+          for plugin in ImageLoaderJpeg ImageLoaderPng ImageLoaderWebp \
+                        ImageLoaderTiff ImageLoaderGif FilterPixman; do
+            if ! grep -q "Plugin: ${plugin} enabled" $IV_CONFIGURE_LOG; then
+              echo "ERROR: ${plugin} was not configured in the headless build"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+        '''
+      }
+    }
+
+    stage('Build (headless plugins)') {
+      steps {
+        sh 'cmake --build build-headless -j$(nproc)'
+      }
+    }
+
+    stage('Assert no plugin links a GUI') {
+      steps {
+        // No GLFW, GLAD or libGL on this image at all, so if a plugin has grown
+        // a GUI dependency the build above fails rather than this check. The
+        // check is still worth running: it says which library and why.
+        sh '''
+          set -eu
+          for so in build-headless/src/imageviewer/lib*.so; do
+            if readelf -d "$so" | grep -qE "NEEDED.*(glfw|libGL\\.so|libglad)"; then
+              echo "ERROR: $so links a GUI library"
+              readelf -d "$so" | grep NEEDED
+              exit 1
+            fi
+          done
+          echo "no plugin links GLFW/GLAD/libGL"
+        '''
+      }
+    }
+
+    stage('Plugin ABI tests') {
+      steps {
+        sh 'ctest --test-dir build-headless -R iview_abi_tests --output-on-failure'
+      }
+    }
+
+    stage('Rest of the suite') {
+      steps {
+        sh 'ctest --test-dir build-headless --output-on-failure'
+      }
+    }
+  }
+
+  post {
+    always {
+      sh '''
+        echo "--- what this run did not cover ---"
+        echo "build-windows-msys2: MSYS2 clang64 under Wine. Needs a Wine/msys2 image."
+        echo "build-windows-msvc:  needs a Windows host and vcpkg."
+        echo "Neither runs on this linux/amd64 agent."
+        exit 0
+      '''
+    }
+  }
+}
