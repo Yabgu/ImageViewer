@@ -49,16 +49,10 @@ pipeline {
   stages {
     stage('Submodules') {
       steps {
-        withCredentials([usernamePassword(
-            credentialsId: 'github-checkout',
-            usernameVariable: 'GH_USER',
-            passwordVariable: 'GH_TOKEN')]) {
-          sh '''
-            set -eu
-            helper='!f() { echo "username=$GH_USER"; echo "password=$GH_TOKEN"; }; f'
-            git -c credential.helper="$helper" submodule update --init --recursive
-          '''
-        }
+        sh '''
+          set -eu
+          git submodule update --init --recursive
+        '''
       }
     }
 
